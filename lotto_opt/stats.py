@@ -1,6 +1,8 @@
-"""가중 빈도, 그룹 분류, 목표 분포 자동 산출."""
+"""가중 빈도, 그룹 분류, 목표 분포 산출 (이론값 / 최근 실측 / 기획서 값)."""
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
+from math import comb
 
 from .constraints.set_level import group_combos
 
@@ -14,6 +16,61 @@ SPEC_TARGETS = {
     "low_high": {"3:3": 0.35, "4:2": 0.35, "2:4": 0.25, "other": 0.05},
     "carry": {0: 0.30, 1: 0.55, 2: 0.15},
 }
+
+
+TOTAL = comb(45, 6)
+
+
+def _hyper(marked, k):
+    """45개 중 marked 개가 '해당 번호'일 때, 6개를 뽑아 그중 k개가 해당 번호일 확률."""
+    return comb(marked, k) * comb(45 - marked, 6 - k) / TOTAL
+
+
+@lru_cache(maxsize=1)
+def _sum_counts():
+    """합계 → 그 합계가 되는 조합(서로 다른 6개) 수."""
+    dp = [Counter() for _ in range(7)]
+    dp[0][0] = 1
+    for n in NUMS:
+        for k in range(5, -1, -1):
+            for total, ways in list(dp[k].items()):
+                dp[k + 1][total + n] += ways
+    return dict(dp[6])
+
+
+def exact_targets(name, sizes=None, sum_range=None, parts=5):
+    """이론 분포: 추첨이 무작위일 때 '다음 회차'가 실제로 따르는 정확한 확률.
+
+    직전 100회에서 잰 비율(auto)은 표본이 작아 흔들리고, 특히 세트 구성(Hot-Warm-Cold)은 그 100회로 그룹을
+    정한 뒤 같은 100회에 다시 대입한 값이라 Hot 쪽으로 치우친다. 제101~1252회를 매번 직전 자료만으로
+    맞혀 보면 네 항목 모두 이론 분포가 더 정확했다 (research/calibration.py).
+
+    name: odd_even | low_high | carry | group_mix (sizes = (Hot, Warm, Cold) 번호 수) | sum_bins (sum_range = [하한, 상한])
+    """
+    if name == "odd_even":  # 홀수는 23개
+        return {key: sum(_hyper(23, k) for k in ks) for key, ks in OE_BUCKETS.items()}
+    if name == "low_high":  # 저번호(1~22)는 22개
+        return {key: sum(_hyper(22, k) for k in ks) for key, ks in LH_BUCKETS.items()}
+    if name == "carry":     # 직전 회차 번호 6개
+        return {k: _hyper(6, k) for k in range(7)}
+    if name == "group_mix":
+        h, w, c = sizes
+        return {(i, j, 6 - i - j): comb(h, i) * comb(w, j) * comb(c, 6 - i - j) / TOTAL
+                for i in range(7) for j in range(7 - i)}
+    if name == "sum_bins":  # 범위 안 조합을 합계 순으로 parts 등분 (구간 경계는 정수라 비율이 정확히 같지는 않다)
+        lo, hi = sum_range
+        ways = {total: _sum_counts().get(total, 0) for total in range(lo, hi + 1)}
+        whole = sum(ways.values())
+        if not whole:  # 범위 안에 가능한 합계가 없음
+            return None
+        edges, seen = [lo], 0
+        for total in range(lo, hi):
+            seen += ways[total]
+            if len(edges) < parts and seen >= whole * len(edges) / parts:
+                edges.append(total + 1)
+        edges.append(hi + 1)
+        return {(a, b - 1): sum(ways[t] for t in range(a, b)) / whole for a, b in zip(edges, edges[1:])}
+    raise ValueError(f"이론 분포를 모르는 항목: {name}")
 
 
 @dataclass
@@ -99,8 +156,10 @@ def combo_key(k):
 
 
 def _pick(T, name, observed):
-    """auto(실측) | spec(기획서 값) | 숫자 분포 | 없음(null)."""
+    """exact(이론값) | auto(최근 실측) | spec(기획서 값) | 숫자 분포 | 없음(null)."""
     v = T.get(name)
+    if v == "exact":
+        return exact_targets(name)
     if v == "auto":
         return observed
     if v == "spec":
@@ -116,20 +175,26 @@ def _targets(cfg, a, sums):
     carry = _pick(T, "carry", a.observed["carry"])
     out["carry"] = _clip({int(k): v for k, v in carry.items()}, range(lo, hi + 1)) if carry else None
 
-    # 그룹 구성: 세트 하나의 (Hot, Warm, Cold) 개수 조합 분포.
-    # auto 는 현재 그룹을 같은 회차들에 대입한 표본 내(in-sample) 추정치다.
+    # 그룹 구성: 세트 하나의 (Hot, Warm, Cold) 개수 조합 분포. null 이면 비율 목표 없이 규칙의 범위만 지킨다.
+    # auto 는 현재 그룹을 같은 회차들에 대입한 표본 내(in-sample) 추정치라 Hot 쪽으로 치우친다
+    # (회차당 Hot 평균: auto 2.41개, 실제 다음 회차 1.87개 = 이론값). exact 는 치우침 없는 이론값.
     allowed = group_combos(R["group_mix"])
     gm = T.get("group_mix")
-    if gm == "auto":
+    if gm == "exact":
+        out["group_mix"] = _clip(exact_targets("group_mix", (len(a.hot), len(a.warm), len(a.cold))), allowed)
+    elif gm == "auto":
         out["group_mix"] = _clip(a.observed["combo"], allowed)
     elif gm:
         out["group_mix"] = _clip({combo_key(k): v for k, v in gm.items()}, allowed)
     else:
         out["group_mix"] = None
 
-    # 합계: 범위 안 과거 합계를 5분위로 나눈 구간마다 실제 비율(약 20%)을 목표로
+    # 합계: 범위를 5구간으로 나누고 구간마다 비율(약 20%)을 목표로.
+    # exact = 가능한 모든 조합의 합계 분포로 나눈 구간, auto = 범위 안 과거 합계의 5분위
     sb = T.get("sum_bins")
-    if sb == "auto":
+    if sb == "exact":
+        out["sum_bins"] = exact_targets("sum_bins", sum_range=R["sum_range"])
+    elif sb == "auto":
         lo, hi = R["sum_range"]
         inrange = [s for s in sums if lo <= s <= hi]
         cuts = sorted({inrange[len(inrange) * i // 5] for i in range(1, 5)} - {lo}) if inrange else []

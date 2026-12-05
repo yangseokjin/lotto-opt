@@ -116,3 +116,12 @@
 7. 같은 `lotto-optimizer` 브랜치에 커밋한다. 원격 저장소에 올릴지는 사장님께 물어본다.
 
 되돌리기: 두 파일을 이전 커밋으로 되돌리고 다시 빌드·재시작한다. 엔진은 `git checkout claude/project-thread-g77adz` 로 돌아간다.
+
+## 엔진 v0.4 받기 (이미 붙인 PC)
+개선안(to_be)의 "한 회차에 하나라도 5등 이상일 확률"을 올린 버전이다 (30세트 약 55% → 약 58%, 50세트 약 70% → 약 78%). 바뀐 것은 엔진뿐이라 인트라넷 파일(`lottoRouter.js`, `LottoOptimizer.jsx`)은 그대로 두고, 빌드와 재시작도 필요 없다.
+
+1. `D:\ClAUDE\lotto-opt` 에서 `git status` 로 고친 파일이 없는지 보고, `git checkout main` → `git pull`.
+2. 확인: `.venv\Scripts\python cli.py run --config config/to_be.yaml --sets 30 --seed 11 --out <임시 폴더>` 가 1분 안팎에 `저장:` 을 출력하고, 리포트의 "목표 분포 기준" 줄에 "이론값"이 보이면 된다.
+3. 인트라넷 화면에서 개선안으로 한 번 실행해, 결과 요약의 "한 회차에 하나라도 5등 이상일 확률"이 30세트 약 58%(50세트 약 78%)로 나오는지 본다.
+
+되돌리기: 엔진 폴더에서 `git checkout fe4ba0d` (v0.3).

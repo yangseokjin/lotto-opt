@@ -14,6 +14,14 @@ NUMS = range(1, 46)
 f2 = lambda L: ", ".join(f"{n:02d}" for n in L)
 FAMILY_LABEL = {"odd_even": "홀짝", "low_high": "저고", "carry": "이월수 개수", "group_mix": "세트 구성 H-W-C",
                 "sum_bins": "합계 구간"}
+TARGET_MODE = {"exact": "이론값", "auto": "최근 실측", "spec": "기획서 값", None: "목표 없음(범위만 지킴)"}
+
+
+def target_basis(cfg):
+    """목표 분포를 무엇으로 정했는지 한 줄로 (이론값 / 최근 실측 / 기획서 값 / 직접 지정 / 목표 없음)."""
+    T = cfg.get("targets") or {}
+    mode = lambda v: "직접 지정" if isinstance(v, dict) else TARGET_MODE.get(v, str(v))
+    return ", ".join(f"{label} {mode(T.get(name))}" for name, label in FAMILY_LABEL.items())
 
 
 def _label(k):
@@ -135,7 +143,8 @@ def render(sets, a, cfg, stages, relaxed, checks, source, meta=None):
         f"- 직전 회차 이월수 (6개): [{f2(a.carry)}]",
         f"- 세트 수 기준: {meta.get('profile') or '설정 파일 값'} (번호별 출현 {ap['general'][0]}~{ap['general'][1]}회, "
         f"최상위 {ap['hot_top'][0]}~{ap['hot_top'][1]}회, 이월수 각 {cu[0]}~{cu[1]}회, 커버리지 {cv['total']}개 이상)",
-        f"- 실측: 합계 평균 {ob['sum_mean']:.2f}, 연속수 없음 {ob['no_consecutive'] * 100:.0f}%, "
+        f"- 목표 분포 기준: {target_basis(cfg)}",
+        f"- 최근 {a.last - a.first + 1}회 실측(참고): 합계 평균 {ob['sum_mean']:.2f}, 연속수 없음 {ob['no_consecutive'] * 100:.0f}%, "
         f"홀짝 {tg(ob['odd_even'])}, 이월수 개수 " + ", ".join(f"{k}개 {v * 100:.0f}%" for k, v in ob['carry'].items()),
         "",
         "[2. 로또 번호 포트폴리오]",

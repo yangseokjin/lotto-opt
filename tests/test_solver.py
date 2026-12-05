@@ -4,7 +4,7 @@ import itertools
 import pytest
 
 from conftest import make_cfg
-from lotto_opt import solver, validate
+from lotto_opt import odds, solver, validate
 
 
 def _run(draws, preset, sets, seed, effort=0.3):
@@ -37,6 +37,8 @@ def test_spec_sizes(draws, preset, sets):
     inter = [len(set(p) & set(q)) for p, q in itertools.combinations(out, 2)]
     assert max(inter) <= cfg["rules"]["overlap"]["max_common"]
     assert stages[0]["status"] == "OPTIMAL"  # 낮은 탐색량에서도 분포 오차가 피할 수 없는 최소치에 닿는다
+    # v0.4: 분포 목표를 지키면서도 '하나라도 5등 이상' 확률이 v0.3 설정(같은 조건에서 30세트 55.6%, 50세트 73.3%)보다 높다
+    assert odds.portfolio(out)["best"][3] > {30: 0.57, 50: 0.76}[sets]
 
 
 def test_display_order_is_seeded_shuffle():
